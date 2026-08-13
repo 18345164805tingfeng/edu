@@ -38,6 +38,28 @@ class JobResponse(BaseModel):
     error: dict[str, Any] | None = None
 
 
+class JobListResponse(BaseModel):
+    items: list[JobResponse]
+
+
+class JobAttemptResponse(BaseModel):
+    id: UUID
+    attempt_number: int
+    status: str
+    worker_id: str
+    started_at: datetime
+    finished_at: datetime | None
+    error: dict[str, Any] | None = None
+
+
+class JobAttemptListResponse(BaseModel):
+    items: list[JobAttemptResponse]
+
+
+class RetryJobRequest(BaseModel):
+    additional_attempts: int = Field(default=1, ge=1, le=10)
+
+
 class DocumentSummary(BaseModel):
     id: UUID
     title: str

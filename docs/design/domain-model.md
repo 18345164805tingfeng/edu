@@ -133,6 +133,8 @@ erDiagram
 
 状态：`pending`、`running`、`succeeded`、`failed`、`cancelled`、`dead_letter`。
 
+`job_attempts` 按 `(job_id, attempt_number)` 唯一记录每次领取的 Worker、起止时间、结果和结构化错误。租约过期的旧 attempt 标记为 `lease_expired`；旧 Worker 的迟到结果不能覆盖新租约。人工重试保留 `attempt_count`，通过增加 `max_attempts` 重新入队。
+
 ### `outbox_events`
 
 保存必须传播到 Qdrant 或其他适配器的领域事件：`event_type`、`aggregate_id`、`payload`、`occurred_at`、`processed_at`、`attempt_count`。

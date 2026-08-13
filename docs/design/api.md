@@ -129,7 +129,15 @@ course_id + concept_ids + learner_id
 
 OpenMAIC 失败不会回滚知识库数据；外部生成记录保存失败状态并允许重试。
 
-## 8. MCP
+## 8. 后台任务恢复
+
+- `GET /jobs?status=dead_letter`：筛选需要人工处理的任务。
+- `GET /jobs/{job_id}/attempts`：按新到旧读取每次执行结果。
+- `POST /jobs/{job_id}/retry`：为 dead-letter 任务增加 1–10 次机会并重新入队。
+
+重试接口只接受 `dead_letter` 状态；任务一旦进入 `pending`，重复请求返回 `409`。解析任务重试会同时把导入记录和文档版本恢复为 `parsing`。
+
+## 9. MCP
 
 MCP 第一批只读工具：
 
@@ -140,4 +148,3 @@ MCP 第一批只读工具：
 - `get_concept_context`
 
 写工具 `record_learning_event` 单独授权。文档删除、发布和重建不通过普通助教 MCP 暴露。
-

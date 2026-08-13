@@ -36,6 +36,32 @@ paths:
                 $ref: "#/components/schemas/ImportAccepted"
         "400":
           $ref: "#/components/responses/ErrorResponse"
+  /jobs:
+    get:
+      operationId: listJobs
+      parameters:
+        - name: status
+          in: query
+          schema:
+            enum: [pending, running, succeeded, failed, cancelled, dead_letter]
+        - name: job_type
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+      responses:
+        "200":
+          description: Filtered jobs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/Job"}
   /jobs/{job_id}:
     get:
       operationId: getJob
@@ -54,6 +80,45 @@ paths:
               schema:
                 $ref: "#/components/schemas/Job"
         "404":
+          $ref: "#/components/responses/ErrorResponse"
+  /jobs/{job_id}/attempts:
+    get:
+      operationId: listJobAttempts
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: Durable attempt history, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/JobAttempt"}
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+  /jobs/{job_id}/retry:
+    post:
+      operationId: retryJob
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RetryJobRequest"
+      responses:
+        "202":
+          description: Dead-letter job returned to the pending queue.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "409":
           $ref: "#/components/responses/ErrorResponse"
   /retrieve:
     post:
@@ -98,6 +163,13 @@ paths:
                     format: uuid
 components:
   parameters:
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -158,7 +230,7 @@ components:
           const: pending
     Job:
       type: object
-      required: [id, job_type, status, attempt_count]
+      required: [id, job_type, status, attempt_count, max_attempts, available_at]
       properties:
         id:
           type: string
@@ -170,9 +242,37 @@ components:
         attempt_count:
           type: integer
           minimum: 0
+        max_attempts:
+          type: integer
+          minimum: 1
+        available_at:
+          type: string
+          format: date-time
         error:
           type: [object, "null"]
           additionalProperties: true
+    JobAttempt:
+      type: object
+      required: [id, attempt_number, status, worker_id, started_at]
+      properties:
+        id: {type: string, format: uuid}
+        attempt_number: {type: integer, minimum: 1}
+        status:
+          enum: [running, succeeded, failed, lease_expired]
+        worker_id: {type: string}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: [string, "null"], format: date-time}
+        error:
+          type: [object, "null"]
+          additionalProperties: true
+    RetryJobRequest:
+      type: object
+      properties:
+        additional_attempts:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 1
     RetrieveRequest:
       type: object
       required: [query, scope]

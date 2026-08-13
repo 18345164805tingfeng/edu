@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,10 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from knowledge_core.api.dependencies import get_content_store
 from knowledge_core.db.session import engine, get_session
 from knowledge_core.main import create_app
+from knowledge_core.models.document import DocumentVersion
+from knowledge_core.models.import_record import ImportRecord
+from knowledge_core.models.job import Job
 from knowledge_core.parsing.registry import ParserRegistry
 from knowledge_core.parsing.text_parser import PlainTextParser
 from knowledge_core.services.import_worker import process_import_job
-from knowledge_core.services.jobs import claim_next_job
+from knowledge_core.services.jobs import claim_next_job, mark_job_failed, mark_job_succeeded
 from knowledge_core.services.parse_worker import process_parse_job
 from knowledge_core.storage.content_store import ContentAddressedStore
 from knowledge_core.storage.normalized_store import NormalizedDocumentStore
@@ -104,6 +108,115 @@ async def test_local_file_import_end_to_end(tmp_path: Path) -> None:
             document = await client.get(f"/api/v1/documents/{record.document_id}")
             documents = await client.get("/api/v1/documents")
 
+            async with test_sessions() as session:
+                failed_job = Job(
+                    job_type="integration_failure",
+                    status="pending",
+                    max_attempts=1,
+                    available_at=datetime.now(UTC),
+                    input={},
+                )
+                session.add(failed_job)
+                await session.commit()
+                await session.refresh(failed_job)
+                failed_job_id = failed_job.id
+            async with test_sessions() as session:
+                claimed_failed_job = await claim_next_job(
+                    session, "integration-failing-worker", lease_seconds=30
+                )
+            assert claimed_failed_job is not None
+            assert claimed_failed_job.id == failed_job_id
+            async with test_sessions() as session:
+                await mark_job_failed(
+                    session,
+                    claimed_failed_job,
+                    "IntegrationFailure",
+                    "expected test failure",
+                )
+
+            dead_letters = await client.get("/api/v1/jobs", params={"status": "dead_letter"})
+            attempts = await client.get(f"/api/v1/jobs/{failed_job_id}/attempts")
+
+            async with test_sessions() as session:
+                lease_job = Job(
+                    job_type="integration_lease",
+                    status="pending",
+                    max_attempts=2,
+                    available_at=datetime.now(UTC),
+                    input={},
+                )
+                session.add(lease_job)
+                await session.commit()
+            async with test_sessions() as session:
+                stale_claim = await claim_next_job(session, "stale-worker", lease_seconds=30)
+            assert stale_claim is not None
+            async with test_sessions() as session:
+                expiring_job = await session.get(Job, stale_claim.id, with_for_update=True)
+                assert expiring_job is not None
+                expiring_job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+                await session.commit()
+            async with test_sessions() as session:
+                current_claim = await claim_next_job(session, "current-worker", lease_seconds=30)
+            assert current_claim is not None
+            assert current_claim.id == stale_claim.id
+            async with test_sessions() as session:
+                await mark_job_succeeded(session, stale_claim)
+            async with test_sessions() as session:
+                still_running = await session.get(Job, current_claim.id)
+                assert still_running is not None
+                assert still_running.status == "running"
+                assert still_running.lease_owner == "current-worker"
+                await mark_job_succeeded(session, current_claim)
+
+            async with test_sessions() as session:
+                exhausted_job = Job(
+                    job_type="integration_exhausted_lease",
+                    status="pending",
+                    max_attempts=1,
+                    available_at=datetime.now(UTC),
+                    input={},
+                )
+                session.add(exhausted_job)
+                await session.commit()
+            async with test_sessions() as session:
+                exhausted_claim = await claim_next_job(session, "crashing-worker", lease_seconds=30)
+            assert exhausted_claim is not None
+            async with test_sessions() as session:
+                expiring_job = await session.get(Job, exhausted_claim.id, with_for_update=True)
+                assert expiring_job is not None
+                expiring_job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+                await session.commit()
+            async with test_sessions() as session:
+                no_extra_claim = await claim_next_job(
+                    session, "replacement-worker", lease_seconds=30
+                )
+            assert no_extra_claim is None
+            exhausted_response = await client.get(f"/api/v1/jobs/{exhausted_claim.id}")
+            exhausted_attempts = await client.get(f"/api/v1/jobs/{exhausted_claim.id}/attempts")
+
+            retried = await client.post(f"/api/v1/jobs/{failed_job_id}/retry", json={})
+            repeated_retry = await client.post(f"/api/v1/jobs/{failed_job_id}/retry", json={})
+
+            async with test_sessions() as session:
+                failed_parse_job = await session.get(Job, parse_job.id, with_for_update=True)
+                failed_import = await session.get(ImportRecord, record.id, with_for_update=True)
+                failed_version = await session.get(
+                    DocumentVersion, record.document_version_id, with_for_update=True
+                )
+                assert failed_parse_job is not None
+                assert failed_import is not None
+                assert failed_version is not None
+                failed_parse_job.status = "dead_letter"
+                failed_parse_job.error = {"code": "SyntheticParseFailure"}
+                failed_import.status = "failed_parse"
+                failed_import.error = {"code": "SyntheticParseFailure"}
+                failed_version.status = "failed_parse"
+                failed_version.parse_error = {"code": "SyntheticParseFailure"}
+                await session.commit()
+            parse_retried = await client.post(f"/api/v1/jobs/{parse_job.id}/retry", json={})
+            restored_import = await client.get(f"/api/v1/imports/{record.id}")
+            restored_document = await client.get(f"/api/v1/documents/{record.document_id}")
+
         assert imported.json()["status"] == "awaiting_review"
         assert job_response.json()["status"] == "succeeded"
         assert parse_job_response.json()["status"] == "succeeded"
@@ -113,6 +226,20 @@ async def test_local_file_import_end_to_end(tmp_path: Path) -> None:
         assert any(item["title"] == "线性代数测试资料" for item in documents.json()["items"])
         assert list((tmp_path / "objects").rglob("original*"))
         assert list((tmp_path / "normalized").rglob("manifest.json"))
+        assert any(item["id"] == str(failed_job_id) for item in dead_letters.json()["items"])
+        assert attempts.json()["items"][0]["status"] == "failed"
+        assert attempts.json()["items"][0]["error"]["code"] == "IntegrationFailure"
+        assert retried.status_code == 202
+        assert retried.json()["status"] == "pending"
+        assert retried.json()["max_attempts"] == 2
+        assert repeated_retry.status_code == 409
+        assert exhausted_response.json()["status"] == "dead_letter"
+        assert exhausted_attempts.json()["items"][0]["status"] == "lease_expired"
+        assert parse_retried.status_code == 202
+        assert restored_import.json()["status"] == "parsing"
+        assert restored_import.json()["error"] is None
+        assert restored_document.json()["current_version"]["status"] == "parsing"
+        assert restored_document.json()["current_version"]["parse_error"] is None
 
         await outer_transaction.rollback()
 

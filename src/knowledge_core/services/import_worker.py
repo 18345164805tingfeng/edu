@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from knowledge_core.models.document import Document, DocumentVersion, StoredFile
 from knowledge_core.models.import_record import ImportRecord
 from knowledge_core.models.job import Job
-from knowledge_core.services.jobs import mark_job_succeeded
+from knowledge_core.services.jobs import mark_job_failed, mark_job_succeeded
 from knowledge_core.storage.content_store import ContentAddressedStore
 
 
@@ -34,7 +34,7 @@ async def process_import_job(
         "parsing",
         "awaiting_review",
     }:
-        await mark_job_succeeded(session, job.id)
+        await mark_job_succeeded(session, job)
         return record
 
     record.status = "hashing"
@@ -102,7 +102,7 @@ async def process_import_job(
     record.parse_job_id = parse_job.id
     record.status = "parsing"
 
-    await mark_job_succeeded(session, job.id)
+    await mark_job_succeeded(session, job)
     await session.refresh(record)
     return record
 
@@ -121,8 +121,7 @@ async def mark_import_failed(
     except ValueError:
         return
     record = await session.get(ImportRecord, import_id, with_for_update=True)
-    if record is None or record.status == "stored":
-        return
-    record.status = "failed"
-    record.error = {"code": error_code, "message": message}
-    await session.commit()
+    if record is not None and record.status != "stored":
+        record.status = "failed"
+        record.error = {"code": error_code, "message": message}
+    await mark_job_failed(session, job, error_code, message)

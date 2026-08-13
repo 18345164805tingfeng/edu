@@ -11,7 +11,7 @@ from knowledge_core.models.document import DocumentVersion, StoredFile
 from knowledge_core.models.import_record import ImportRecord
 from knowledge_core.models.job import Job
 from knowledge_core.parsing.registry import ParserRegistry
-from knowledge_core.services.jobs import mark_job_succeeded
+from knowledge_core.services.jobs import mark_job_failed, mark_job_succeeded
 from knowledge_core.storage.normalized_store import NormalizedDocumentStore
 
 
@@ -35,7 +35,7 @@ async def process_parse_job(
         raise ParseJobError("Import record or document version no longer exists")
     if version.status == "parsed" and version.normalized_manifest_path:
         record.status = "awaiting_review"
-        await mark_job_succeeded(session, job.id)
+        await mark_job_succeeded(session, job)
         return record
 
     version.status = "parsing"
@@ -79,7 +79,7 @@ async def process_parse_job(
     version.parse_error = None
     record.status = "awaiting_review"
     record.error = None
-    await mark_job_succeeded(session, job.id)
+    await mark_job_succeeded(session, job)
     await session.refresh(record)
     return record
 
@@ -104,7 +104,7 @@ async def mark_parse_failed(
     if version is not None and version.status != "parsed":
         version.status = "failed_parse"
         version.parse_error = error
-    await session.commit()
+    await mark_job_failed(session, job, error_code, message)
 
 
 def _uuid_input(job: Job, key: str) -> UUID:

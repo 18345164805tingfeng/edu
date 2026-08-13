@@ -34,6 +34,7 @@ M0 工程骨架已经包含：
 - 纯文本与 Docling 文档解析器适配
 - Markdown、结构化 JSON、可定位块和校验 manifest 的原子化存储
 - 导入任务完成后自动创建解析任务
+- 持久化任务尝试历史、租约过期保护和 dead-letter 人工重试 API
 
 ## 本地启动
 
@@ -75,6 +76,18 @@ Invoke-RestMethod `
 只有 `KC_IMPORT_ROOTS` 中的文件可以导入。API 只创建任务，文件读取、内容寻址存储与解析由 Worker 完成。PDF、Office、HTML、EPUB 和图片等格式需要上面的 `documents` 可选依赖；如果只处理 Markdown/纯文本，可使用 `uv sync`。
 
 解析产物位于 `KC_DATA_DIR/normalized/<document-version>/<parser-config-hash>/`，包含 `document.md`、`document.json`、`blocks.jsonl` 和带内容哈希的 `manifest.json`。单文件大小与页数分别受 `KC_MAX_IMPORT_SIZE_BYTES` 和 `KC_MAX_PARSE_PAGES` 限制。
+
+查看 dead-letter 任务及重新入队：
+
+```powershell
+Invoke-RestMethod "http://127.0.0.1:8100/api/v1/jobs?status=dead_letter"
+Invoke-RestMethod -Method Post `
+  -Uri "http://127.0.0.1:8100/api/v1/jobs/<job-id>/retry" `
+  -ContentType "application/json" `
+  -Body '{"additional_attempts":1}'
+```
+
+每一次 Worker 领取都记录在 `/api/v1/jobs/<job-id>/attempts`。人工重试不会清零历史计数，而是增加允许尝试次数。
 
 验证：
 

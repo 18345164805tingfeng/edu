@@ -55,8 +55,9 @@ async def run_once(
         elif job.job_type == "parse_document":
             async with async_session_factory() as session:
                 await mark_parse_failed(session, job, type(exc).__name__, str(exc))
-        async with async_session_factory() as session:
-            await mark_job_failed(session, job, type(exc).__name__, str(exc))
+        else:
+            async with async_session_factory() as session:
+                await mark_job_failed(session, job, type(exc).__name__, str(exc))
         return False
     return True
 
