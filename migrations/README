@@ -1,0 +1,4 @@
+Database migrations for knowledge-core.
+
+Run `uv run alembic upgrade head` after PostgreSQL is ready.
+
