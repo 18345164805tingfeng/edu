@@ -22,6 +22,7 @@ class ImportResponse(BaseModel):
     import_id: UUID
     job_id: UUID
     parse_job_id: UUID | None = None
+    classification_job_id: UUID | None = None
     status: str
     document_id: UUID | None = None
     document_version_id: UUID | None = None
@@ -84,7 +85,62 @@ class DocumentVersionSummary(BaseModel):
     normalized_manifest_path: str | None
     parsed_at: datetime | None
     parse_error: dict[str, Any] | None
+    classification_error: dict[str, Any] | None
 
 
 class DocumentDetail(DocumentSummary):
     current_version: DocumentVersionSummary | None
+
+
+class ClassificationSuggestionResponse(BaseModel):
+    id: UUID
+    rank: int
+    subject_name: str
+    course_name: str | None
+    role: str
+    confidence: float
+    rationale: str
+    classifier_name: str
+    model_name: str
+    status: str
+
+
+class DocumentAssignmentResponse(BaseModel):
+    id: UUID
+    subject_id: UUID
+    subject_name: str
+    course_id: UUID | None
+    course_name: str | None
+    role: str
+    confidence: float
+    confirmed_by: str
+    confirmed_at: datetime
+
+
+class ClassificationReviewResponse(BaseModel):
+    document_id: UUID
+    document_version_id: UUID
+    status: str
+    suggestions: list[ClassificationSuggestionResponse]
+    assignments: list[DocumentAssignmentResponse]
+
+
+class ConfirmClassificationRequest(BaseModel):
+    suggestion_id: UUID
+
+
+class CourseResponse(BaseModel):
+    id: UUID
+    slug: str
+    name: str
+
+
+class SubjectResponse(BaseModel):
+    id: UUID
+    slug: str
+    name: str
+    courses: list[CourseResponse]
+
+
+class SubjectListResponse(BaseModel):
+    items: list[SubjectResponse]

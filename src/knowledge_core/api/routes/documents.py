@@ -6,12 +6,26 @@ from sqlalchemy import select
 
 from knowledge_core.api.dependencies import SessionDep
 from knowledge_core.api.schemas import (
+    ClassificationReviewResponse,
+    ClassificationSuggestionResponse,
+    ConfirmClassificationRequest,
+    DocumentAssignmentResponse,
     DocumentDetail,
     DocumentListResponse,
     DocumentSummary,
     DocumentVersionSummary,
 )
 from knowledge_core.models.document import Document, DocumentVersion
+from knowledge_core.models.taxonomy import (
+    Course,
+    DocumentAssignment,
+    DocumentClassificationSuggestion,
+    Subject,
+)
+from knowledge_core.services.classification import (
+    ClassificationConfirmationError,
+    confirm_classification,
+)
 
 router = APIRouter(prefix="/documents")
 
@@ -61,6 +75,7 @@ async def get_document_route(document_id: UUID, session: SessionDep) -> Document
             normalized_manifest_path=version.normalized_manifest_path,
             parsed_at=version.parsed_at,
             parse_error=version.parse_error,
+            classification_error=version.classification_error,
         )
         if version
         else None
@@ -73,4 +88,92 @@ async def get_document_route(document_id: UUID, session: SessionDep) -> Document
         current_version_id=document.current_version_id,
         archived_at=document.archived_at,
         current_version=version_response,
+    )
+
+
+@router.get("/{document_id}/classification", response_model=ClassificationReviewResponse)
+async def get_document_classification_route(
+    document_id: UUID,
+    session: SessionDep,
+) -> ClassificationReviewResponse:
+    document = await session.get(Document, document_id)
+    if document is None or document.current_version_id is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    version = await session.get(DocumentVersion, document.current_version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Document version not found")
+    return await _classification_response(session, document, version)
+
+
+@router.post("/{document_id}/classification/confirm", response_model=ClassificationReviewResponse)
+async def confirm_document_classification_route(
+    document_id: UUID,
+    body: ConfirmClassificationRequest,
+    session: SessionDep,
+) -> ClassificationReviewResponse:
+    try:
+        await confirm_classification(session, document_id, body.suggestion_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ClassificationConfirmationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    document = await session.get(Document, document_id)
+    if document is None or document.current_version_id is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    version = await session.get(DocumentVersion, document.current_version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Document version not found")
+    return await _classification_response(session, document, version)
+
+
+async def _classification_response(
+    session: SessionDep,
+    document: Document,
+    version: DocumentVersion,
+) -> ClassificationReviewResponse:
+    suggestions = await session.scalars(
+        select(DocumentClassificationSuggestion)
+        .where(DocumentClassificationSuggestion.document_version_id == version.id)
+        .order_by(DocumentClassificationSuggestion.rank.asc())
+    )
+    assignment_rows = await session.execute(
+        select(DocumentAssignment, Subject, Course)
+        .join(Subject, Subject.id == DocumentAssignment.subject_id)
+        .outerjoin(Course, Course.id == DocumentAssignment.course_id)
+        .where(DocumentAssignment.document_id == document.id)
+        .order_by(DocumentAssignment.confirmed_at.asc())
+    )
+    return ClassificationReviewResponse(
+        document_id=document.id,
+        document_version_id=version.id,
+        status=version.status,
+        suggestions=[
+            ClassificationSuggestionResponse(
+                id=item.id,
+                rank=item.rank,
+                subject_name=item.subject_name,
+                course_name=item.course_name,
+                role=item.role,
+                confidence=item.confidence,
+                rationale=item.rationale,
+                classifier_name=item.classifier_name,
+                model_name=item.model_name,
+                status=item.status,
+            )
+            for item in suggestions
+        ],
+        assignments=[
+            DocumentAssignmentResponse(
+                id=assignment.id,
+                subject_id=subject.id,
+                subject_name=subject.name,
+                course_id=course.id if course else None,
+                course_name=course.name if course else None,
+                role=assignment.role,
+                confidence=assignment.confidence,
+                confirmed_by=assignment.confirmed_by,
+                confirmed_at=assignment.confirmed_at,
+            )
+            for assignment, subject, course in assignment_rows
+        ],
     )

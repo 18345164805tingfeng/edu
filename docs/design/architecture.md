@@ -59,6 +59,8 @@ PostgreSQL / Qdrant / Docling / Ollama Adapters
 - `qdrant`：Dense/Sparse 向量及过滤载荷。
 - `ollama` 或兼容服务：模型推理；可运行在宿主机。
 
+第一版模型端口只配置回环地址上的本地服务，不实现云模型适配器或失败后的云端回退。第一版操作者和学习者固定为 `local_owner`，暂不增加多用户鉴权层。
+
 ## 5. 一致性模型
 
 跨 PostgreSQL 与 Qdrant 不使用分布式事务，采用 Outbox：
@@ -76,4 +78,3 @@ PostgreSQL / Qdrant / Docling / Ollama Adapters
 - 新 Embedding 模型实现 `EmbeddingProvider`。
 - OpenMAIC 只通过 REST/MCP 获取 `context package` 并回写学习事件。
 - 助教定义保存在上层；核心只认识 `client_id`、访问范围与能力。
-

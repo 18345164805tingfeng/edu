@@ -12,3 +12,6 @@ def test_openapi_contains_system_contract() -> None:
     assert "/api/v1/jobs/{job_id}/attempts" in schema["paths"]
     assert "/api/v1/jobs/{job_id}/retry" in schema["paths"]
     assert "/api/v1/documents" in schema["paths"]
+    assert "/api/v1/documents/{document_id}/classification" in schema["paths"]
+    assert "/api/v1/documents/{document_id}/classification/confirm" in schema["paths"]
+    assert "/api/v1/subjects" in schema["paths"]

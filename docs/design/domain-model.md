@@ -111,6 +111,8 @@ erDiagram
 
 至少一个归属必须经确认，文档才能发布到正式课程空间。
 
+`document_classification_suggestions` 保存本地模型给出的学科、课程、角色、置信度、理由、模型名和规范化结果哈希。建议状态为 `pending`、`accepted` 或 `rejected`。确认后写入 `document_assignments`；第一版 `confirmed_by` 固定为 `local_owner`。
+
 ## 5. 知识空间与访问范围
 
 `knowledge_spaces` 类型：

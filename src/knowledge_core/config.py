@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     database_admin_url: str = "postgresql+psycopg://knowledge:knowledge@127.0.0.1:54321/knowledge"
     qdrant_url: str = "http://127.0.0.1:6333"
     qdrant_active_alias: str = "knowledge_active"
+    local_model_base_url: str = "http://127.0.0.1:11434"
+    classification_model: str = "qwen3.6:latest"
+    classification_timeout_seconds: float = 180.0
+    classification_max_chars: int = 12000
 
     data_dir: Path = Path("data")
     import_roots: list[Path] = Field(default_factory=list)

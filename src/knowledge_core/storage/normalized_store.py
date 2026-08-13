@@ -93,6 +93,26 @@ class NormalizedDocumentStore:
                 shutil.rmtree(temporary)
             raise
 
+    def read_markdown(
+        self,
+        manifest_path: Path,
+        expected_manifest_sha256: str,
+        max_chars: int,
+    ) -> str:
+        resolved_manifest = manifest_path.resolve(strict=True)
+        if not resolved_manifest.is_relative_to(self.normalized_dir):
+            raise RuntimeError("Normalized manifest is outside the configured data directory")
+        if self._sha256(resolved_manifest) != expected_manifest_sha256:
+            raise RuntimeError("Normalized manifest failed integrity verification")
+        manifest = json.loads(resolved_manifest.read_text(encoding="utf-8"))
+        expected_markdown_hash = manifest.get("files", {}).get("document.md")
+        if not isinstance(expected_markdown_hash, str):
+            raise RuntimeError("Normalized manifest does not contain document.md")
+        markdown_path = resolved_manifest.parent / "document.md"
+        if self._sha256(markdown_path) != expected_markdown_hash:
+            raise RuntimeError("Normalized document.md failed integrity verification")
+        return markdown_path.read_text(encoding="utf-8")[:max_chars]
+
     @staticmethod
     def parser_config_hash(parser: DocumentParser, options: dict[str, Any]) -> str:
         canonical = json.dumps(

@@ -187,6 +187,19 @@ async def _restore_domain_state(session: AsyncSession, job: Job) -> None:
     if job.job_type == "import_local_file":
         record.status = "pending"
         return
+    if job.job_type == "classify_document":
+        record.status = "classifying"
+        raw_version_id = job.input.get("document_version_id")
+        if isinstance(raw_version_id, str):
+            try:
+                version_id = UUID(raw_version_id)
+            except ValueError:
+                return
+            version = await session.get(DocumentVersion, version_id, with_for_update=True)
+            if version is not None:
+                version.status = "classifying"
+                version.classification_error = None
+        return
     if job.job_type != "parse_document":
         return
 
@@ -251,9 +264,12 @@ async def _mark_domain_failed(session: AsyncSession, job: Job, error: dict[str, 
     if job.job_type == "import_local_file":
         record.status = "failed"
         return
-    if job.job_type != "parse_document":
+    if job.job_type == "classify_document":
+        record.status = "failed_classification"
+    elif job.job_type == "parse_document":
+        record.status = "failed_parse"
+    else:
         return
-    record.status = "failed_parse"
     raw_version_id = job.input.get("document_version_id")
     if not isinstance(raw_version_id, str):
         return
@@ -263,5 +279,10 @@ async def _mark_domain_failed(session: AsyncSession, job: Job, error: dict[str, 
         return
     version = await session.get(DocumentVersion, version_id, with_for_update=True)
     if version is not None:
-        version.status = "failed_parse"
-        version.parse_error = error
+        version.status = (
+            "failed_classification" if job.job_type == "classify_document" else "failed_parse"
+        )
+        if job.job_type == "classify_document":
+            version.classification_error = error
+        else:
+            version.parse_error = error

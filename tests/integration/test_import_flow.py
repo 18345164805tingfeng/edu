@@ -10,6 +10,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from knowledge_core.api.dependencies import get_content_store
+from knowledge_core.classification.models import ClassificationCandidate, ClassificationResult
 from knowledge_core.db.session import engine, get_session
 from knowledge_core.main import create_app
 from knowledge_core.models.document import DocumentVersion
@@ -17,6 +18,7 @@ from knowledge_core.models.import_record import ImportRecord
 from knowledge_core.models.job import Job
 from knowledge_core.parsing.registry import ParserRegistry
 from knowledge_core.parsing.text_parser import PlainTextParser
+from knowledge_core.services.classification import process_classification_job
 from knowledge_core.services.import_worker import process_import_job
 from knowledge_core.services.jobs import claim_next_job, mark_job_failed, mark_job_succeeded
 from knowledge_core.services.parse_worker import process_parse_job
@@ -34,6 +36,32 @@ pytestmark = [
 
 @pytest.mark.asyncio
 async def test_local_file_import_end_to_end(tmp_path: Path) -> None:
+    class FakeLocalClassifier:
+        name = "fake_local"
+        model_name = "test-local-model"
+
+        def classify(
+            self,
+            title: str,
+            text: str,
+            existing_taxonomy: list[dict[str, object]],
+        ) -> ClassificationResult:
+            assert title == "线性代数测试资料"
+            assert "矩阵乘法" in text
+            assert existing_taxonomy == []
+            return ClassificationResult(
+                candidates=[
+                    ClassificationCandidate(
+                        subject_name="数学",
+                        course_name="线性代数",
+                        role="primary",
+                        confidence=0.97,
+                        rationale="内容讨论矩阵乘法。",
+                    )
+                ],
+                language_codes=["zh-CN"],
+            )
+
     inbox = tmp_path / "inbox"
     inbox.mkdir()
     source = inbox / "linear-algebra.txt"
@@ -102,11 +130,40 @@ async def test_local_file_import_end_to_end(tmp_path: Path) -> None:
                     max_num_pages=100,
                 )
 
+            async with test_sessions() as session:
+                classification_job = await claim_next_job(
+                    session, "integration-worker", lease_seconds=30
+                )
+            assert classification_job is not None
+            assert classification_job.job_type == "classify_document"
+            async with test_sessions() as session:
+                record = await process_classification_job(
+                    session,
+                    FakeLocalClassifier(),
+                    normalized_store,
+                    classification_job,
+                    max_chars=4000,
+                )
+
             imported = await client.get(f"/api/v1/imports/{record.id}")
             job_response = await client.get(f"/api/v1/jobs/{job.id}")
             parse_job_response = await client.get(f"/api/v1/jobs/{parse_job.id}")
+            classification_job_response = await client.get(f"/api/v1/jobs/{classification_job.id}")
             document = await client.get(f"/api/v1/documents/{record.document_id}")
             documents = await client.get("/api/v1/documents")
+            classification = await client.get(
+                f"/api/v1/documents/{record.document_id}/classification"
+            )
+            suggestion_id = classification.json()["suggestions"][0]["id"]
+            confirmed = await client.post(
+                f"/api/v1/documents/{record.document_id}/classification/confirm",
+                json={"suggestion_id": suggestion_id},
+            )
+            repeated_confirmation = await client.post(
+                f"/api/v1/documents/{record.document_id}/classification/confirm",
+                json={"suggestion_id": suggestion_id},
+            )
+            subjects = await client.get("/api/v1/subjects")
 
             async with test_sessions() as session:
                 failed_job = Job(
@@ -220,12 +277,19 @@ async def test_local_file_import_end_to_end(tmp_path: Path) -> None:
         assert imported.json()["status"] == "awaiting_review"
         assert job_response.json()["status"] == "succeeded"
         assert parse_job_response.json()["status"] == "succeeded"
-        assert document.json()["current_version"]["status"] == "parsed"
+        assert classification_job_response.json()["status"] == "succeeded"
+        assert document.json()["current_version"]["status"] == "awaiting_review"
         assert document.json()["current_version"]["parser_name"] == "plain_text"
         assert document.json()["current_version"]["block_count"] == 1
         assert any(item["title"] == "线性代数测试资料" for item in documents.json()["items"])
         assert list((tmp_path / "objects").rglob("original*"))
         assert list((tmp_path / "normalized").rglob("manifest.json"))
+        assert classification.json()["suggestions"][0]["model_name"] == "test-local-model"
+        assert confirmed.json()["status"] == "classified"
+        assert confirmed.json()["assignments"][0]["confirmed_by"] == "local_owner"
+        assert repeated_confirmation.status_code == 200
+        assert subjects.json()["items"][0]["name"] == "数学"
+        assert subjects.json()["items"][0]["courses"][0]["name"] == "线性代数"
         assert any(item["id"] == str(failed_job_id) for item in dead_letters.json()["items"])
         assert attempts.json()["items"][0]["status"] == "failed"
         assert attempts.json()["items"][0]["error"]["code"] == "IntegrationFailure"

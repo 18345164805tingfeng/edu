@@ -22,6 +22,7 @@
 
 - [ADR-0001：PostgreSQL 作为主数据库](adr/0001-postgresql-system-of-record.md)
 - [ADR-0002：Qdrant 作为可重建检索索引](adr/0002-qdrant-derived-index.md)
+- [ADR-0003：单本地学习者与仅本地模型](adr/0003-single-local-learner-local-models.md)
 
 ## 产品边界
 

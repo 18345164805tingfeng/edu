@@ -101,6 +101,7 @@ class DocumentVersion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     block_count: Mapped[int | None] = mapped_column(Integer)
     parsed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     parse_error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    classification_error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     document: Mapped[Document] = relationship(back_populates="versions", foreign_keys=[document_id])

@@ -92,6 +92,14 @@ POST /api/v1/retrieve
 
 响应包含 `evidence[]`、`citations[]` 和 `trace`。`trace` 只暴露模型/索引版本和耗时，不暴露内部敏感配置。
 
+## 5.1 分类审核
+
+- `GET /documents/{document_id}/classification`：读取当前版本的本地模型候选与已确认归属。
+- `POST /documents/{document_id}/classification/confirm`：确认一个候选并创建或复用学科、课程。
+- `GET /subjects`：读取当前学科和课程树。
+
+确认请求只包含 `suggestion_id`。第一版确认者固定为 `local_owner`，不接受客户端伪造学习者身份。模型建议永远不会自行发布文档。
+
 ## 6. Context Package
 
 Context Package 是 OpenMAIC 和助教间的稳定交接物：

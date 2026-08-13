@@ -35,6 +35,7 @@ M0 工程骨架已经包含：
 - Markdown、结构化 JSON、可定位块和校验 manifest 的原子化存储
 - 导入任务完成后自动创建解析任务
 - 持久化任务尝试历史、租约过期保护和 dead-letter 人工重试 API
+- 本地 Ollama 学科分类建议与 `local_owner` 人工确认
 
 ## 本地启动
 
@@ -88,6 +89,16 @@ Invoke-RestMethod -Method Post `
 ```
 
 每一次 Worker 领取都记录在 `/api/v1/jobs/<job-id>/attempts`。人工重试不会清零历史计数，而是增加允许尝试次数。
+
+解析完成后 Worker 会调用 `KC_LOCAL_MODEL_BASE_URL` 上的本地 Ollama，默认模型为 `KC_CLASSIFICATION_MODEL=qwen3.6:latest`。系统没有云端模型回退；本地模型失败会进入任务重试。分类结果可通过以下接口审核：
+
+```text
+GET  /api/v1/documents/{document_id}/classification
+POST /api/v1/documents/{document_id}/classification/confirm
+GET  /api/v1/subjects
+```
+
+第一版只有一个本地学习者/操作者，确认记录固定使用 `local_owner`。
 
 验证：
 

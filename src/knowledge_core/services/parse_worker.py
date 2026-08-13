@@ -33,8 +33,14 @@ async def process_parse_job(
     version = await session.get(DocumentVersion, version_id, with_for_update=True)
     if record is None or version is None:
         raise ParseJobError("Import record or document version no longer exists")
-    if version.status == "parsed" and version.normalized_manifest_path:
-        record.status = "awaiting_review"
+    if version.normalized_manifest_path and version.status in {
+        "parsed",
+        "classifying",
+        "awaiting_review",
+        "classified",
+    }:
+        if record.classification_job_id is None:
+            await _enqueue_classification(session, record, version)
         await mark_job_succeeded(session, job)
         return record
 
@@ -77,7 +83,7 @@ async def process_parse_job(
     version.block_count = artifact.block_count
     version.parsed_at = datetime.now(UTC)
     version.parse_error = None
-    record.status = "awaiting_review"
+    await _enqueue_classification(session, record, version)
     record.error = None
     await mark_job_succeeded(session, job)
     await session.refresh(record)
@@ -115,3 +121,27 @@ def _uuid_input(job: Job, key: str) -> UUID:
         return UUID(value)
     except ValueError as exc:
         raise ParseJobError(f"Job input contains an invalid {key}") from exc
+
+
+async def _enqueue_classification(
+    session: AsyncSession,
+    record: ImportRecord,
+    version: DocumentVersion,
+) -> None:
+    classification_job = Job(
+        job_type="classify_document",
+        status="pending",
+        priority=0,
+        attempt_count=0,
+        max_attempts=3,
+        available_at=datetime.now(UTC),
+        input={
+            "import_id": str(record.id),
+            "document_version_id": str(version.id),
+        },
+    )
+    session.add(classification_job)
+    await session.flush()
+    record.classification_job_id = classification_job.id
+    record.status = "classifying"
+    version.status = "classifying"

@@ -61,3 +61,12 @@ def test_normalized_store_detects_corruption(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="integrity verification"):
         store.write(version_id, "b" * 64, parser, _parsed())
+
+
+def test_normalized_store_reads_verified_markdown_with_limit(tmp_path: Path) -> None:
+    store = NormalizedDocumentStore(tmp_path / "normalized")
+    artifact = store.write(uuid4(), "c" * 64, PlainTextParser(), _parsed())
+
+    markdown = store.read_markdown(artifact.manifest_path, artifact.manifest_sha256, 4)
+
+    assert markdown == "# 标题"

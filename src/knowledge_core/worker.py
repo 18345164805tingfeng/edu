@@ -5,9 +5,15 @@ import asyncio
 import socket
 from uuid import uuid4
 
+from knowledge_core.classification.base import DocumentClassifier
+from knowledge_core.classification.ollama import OllamaDocumentClassifier
 from knowledge_core.config import get_settings
 from knowledge_core.db.session import async_session_factory, engine
 from knowledge_core.parsing.registry import ParserRegistry, build_default_registry
+from knowledge_core.services.classification import (
+    mark_classification_failed,
+    process_classification_job,
+)
 from knowledge_core.services.import_worker import mark_import_failed, process_import_job
 from knowledge_core.services.jobs import claim_next_job, mark_job_failed
 from knowledge_core.services.parse_worker import mark_parse_failed, process_parse_job
@@ -20,6 +26,7 @@ async def run_once(
     store: ContentAddressedStore | None = None,
     registry: ParserRegistry | None = None,
     normalized_store: NormalizedDocumentStore | None = None,
+    classifier: DocumentClassifier | None = None,
 ) -> bool:
     settings = get_settings()
     store = store or ContentAddressedStore(
@@ -27,6 +34,11 @@ async def run_once(
     )
     registry = registry or build_default_registry()
     normalized_store = normalized_store or NormalizedDocumentStore(settings.normalized_dir)
+    classifier = classifier or OllamaDocumentClassifier(
+        settings.local_model_base_url,
+        settings.classification_model,
+        settings.classification_timeout_seconds,
+    )
     async with async_session_factory() as session:
         job = await claim_next_job(session, worker_id, settings.worker_lease_seconds)
     if job is None:
@@ -46,6 +58,15 @@ async def run_once(
                     settings.max_import_size_bytes,
                     settings.max_parse_pages,
                 )
+        elif job.job_type == "classify_document":
+            async with async_session_factory() as session:
+                await process_classification_job(
+                    session,
+                    classifier,
+                    normalized_store,
+                    job,
+                    settings.classification_max_chars,
+                )
         else:
             raise ValueError(f"Unsupported job type: {job.job_type}")
     except Exception as exc:
@@ -55,6 +76,9 @@ async def run_once(
         elif job.job_type == "parse_document":
             async with async_session_factory() as session:
                 await mark_parse_failed(session, job, type(exc).__name__, str(exc))
+        elif job.job_type == "classify_document":
+            async with async_session_factory() as session:
+                await mark_classification_failed(session, job, type(exc).__name__, str(exc))
         else:
             async with async_session_factory() as session:
                 await mark_job_failed(session, job, type(exc).__name__, str(exc))
@@ -69,8 +93,13 @@ async def run_forever(worker_id: str, poll_seconds: float) -> None:
     )
     registry = build_default_registry()
     normalized_store = NormalizedDocumentStore(settings.normalized_dir)
+    classifier = OllamaDocumentClassifier(
+        settings.local_model_base_url,
+        settings.classification_model,
+        settings.classification_timeout_seconds,
+    )
     while True:
-        processed = await run_once(worker_id, store, registry, normalized_store)
+        processed = await run_once(worker_id, store, registry, normalized_store, classifier)
         if not processed:
             await asyncio.sleep(poll_seconds)
 
