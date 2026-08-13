@@ -28,6 +28,9 @@ M0 工程骨架已经包含：
 - UUIDv7 应用层标识
 - 请求追踪 `X-Request-Id`
 - Ruff、mypy 和 pytest 质量检查
+- 本地路径导入 API、幂等入队和 PostgreSQL 任务租约
+- SHA-256 内容寻址存储与重复内容复用
+- 逻辑文档及不可变首版本创建
 
 ## 本地启动
 
@@ -41,6 +44,32 @@ docker compose up -d postgres qdrant
 uv run alembic upgrade head
 uv run uvicorn knowledge_core.main:app --reload --host 127.0.0.1 --port 8100
 ```
+
+另开一个终端启动后台 Worker：
+
+```powershell
+cd G:\edu
+$env:UV_CACHE_DIR = "$PWD\.uv-cache"
+uv run knowledge-worker
+```
+
+提交本地文件导入：
+
+```powershell
+$body = @{
+  source = @{ type = "local_path"; path = "G:\edu-data\inbox\book.pdf" }
+  document_hint = @{ title = "示例教材" }
+} | ConvertTo-Json -Depth 5
+
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8100/api/v1/imports `
+  -Headers @{ "Idempotency-Key" = "import-book-001" } `
+  -ContentType "application/json" `
+  -Body $body
+```
+
+只有 `KC_IMPORT_ROOTS` 中的文件可以导入。API 只创建任务，文件读取与存储由 Worker 完成。
 
 验证：
 
@@ -56,6 +85,13 @@ uv run ruff format --check src tests migrations
 uv run ruff check src tests migrations
 uv run mypy src
 uv run pytest
+```
+
+PostgreSQL 集成测试默认跳过；本地基础设施运行时可执行：
+
+```powershell
+$env:KC_RUN_INTEGRATION = "1"
+uv run pytest -m integration
 ```
 
 当前服务仅监听回环地址；不要在尚未加入认证前暴露到局域网。

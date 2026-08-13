@@ -20,6 +20,9 @@ dependencies = [
   "uvicorn[standard]>=0.35,<1",
 ]
 
+[project.scripts]
+knowledge-worker = "knowledge_core.worker:main"
+
 [dependency-groups]
 dev = [
   "httpx>=0.28,<1",
@@ -48,3 +51,4 @@ plugins = ["pydantic.mypy"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = ["integration: requires local PostgreSQL infrastructure"]

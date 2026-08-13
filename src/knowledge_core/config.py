@@ -27,6 +27,8 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("data")
     import_roots: list[Path] = Field(default_factory=list)
+    max_import_size_bytes: int = 500 * 1024 * 1024
+    worker_lease_seconds: int = 300
 
     @property
     def originals_dir(self) -> Path:
