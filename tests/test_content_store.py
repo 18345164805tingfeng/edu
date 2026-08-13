@@ -31,9 +31,9 @@ def test_ingest_uses_content_address_and_deduplicates(tmp_path: Path) -> None:
     expected_hash = hashlib.sha256(content).hexdigest()
     assert first_result.sha256 == expected_hash
     assert first_result.storage_path == second_result.storage_path
-    assert first_result.storage_path.name == "original"
+    assert first_result.storage_path.name == "original.txt"
     assert first_result.storage_path.read_bytes() == content
-    assert list((tmp_path / "objects").rglob("original")) == [first_result.storage_path]
+    assert list((tmp_path / "objects").rglob("original*")) == [first_result.storage_path]
 
 
 def test_rejects_source_outside_allowlisted_roots(tmp_path: Path) -> None:

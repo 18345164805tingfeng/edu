@@ -7,31 +7,54 @@ from uuid import uuid4
 
 from knowledge_core.config import get_settings
 from knowledge_core.db.session import async_session_factory, engine
+from knowledge_core.parsing.registry import ParserRegistry, build_default_registry
 from knowledge_core.services.import_worker import mark_import_failed, process_import_job
 from knowledge_core.services.jobs import claim_next_job, mark_job_failed
+from knowledge_core.services.parse_worker import mark_parse_failed, process_parse_job
 from knowledge_core.storage.content_store import ContentAddressedStore
+from knowledge_core.storage.normalized_store import NormalizedDocumentStore
 
 
-async def run_once(worker_id: str) -> bool:
+async def run_once(
+    worker_id: str,
+    store: ContentAddressedStore | None = None,
+    registry: ParserRegistry | None = None,
+    normalized_store: NormalizedDocumentStore | None = None,
+) -> bool:
     settings = get_settings()
-    store = ContentAddressedStore(
-        originals_dir=settings.originals_dir,
-        import_roots=settings.import_roots,
-        max_size_bytes=settings.max_import_size_bytes,
+    store = store or ContentAddressedStore(
+        settings.originals_dir, settings.import_roots, settings.max_import_size_bytes
     )
+    registry = registry or build_default_registry()
+    normalized_store = normalized_store or NormalizedDocumentStore(settings.normalized_dir)
     async with async_session_factory() as session:
         job = await claim_next_job(session, worker_id, settings.worker_lease_seconds)
     if job is None:
         return False
 
     try:
-        if job.job_type != "import_local_file":
+        if job.job_type == "import_local_file":
+            async with async_session_factory() as session:
+                await process_import_job(session, store, job)
+        elif job.job_type == "parse_document":
+            async with async_session_factory() as session:
+                await process_parse_job(
+                    session,
+                    registry,
+                    normalized_store,
+                    job,
+                    settings.max_import_size_bytes,
+                    settings.max_parse_pages,
+                )
+        else:
             raise ValueError(f"Unsupported job type: {job.job_type}")
-        async with async_session_factory() as session:
-            await process_import_job(session, store, job)
     except Exception as exc:
-        async with async_session_factory() as session:
-            await mark_import_failed(session, job, type(exc).__name__, str(exc))
+        if job.job_type == "import_local_file":
+            async with async_session_factory() as session:
+                await mark_import_failed(session, job, type(exc).__name__, str(exc))
+        elif job.job_type == "parse_document":
+            async with async_session_factory() as session:
+                await mark_parse_failed(session, job, type(exc).__name__, str(exc))
         async with async_session_factory() as session:
             await mark_job_failed(session, job, type(exc).__name__, str(exc))
         return False
@@ -39,8 +62,14 @@ async def run_once(worker_id: str) -> bool:
 
 
 async def run_forever(worker_id: str, poll_seconds: float) -> None:
+    settings = get_settings()
+    store = ContentAddressedStore(
+        settings.originals_dir, settings.import_roots, settings.max_import_size_bytes
+    )
+    registry = build_default_registry()
+    normalized_store = NormalizedDocumentStore(settings.normalized_dir)
     while True:
-        processed = await run_once(worker_id)
+        processed = await run_once(worker_id, store, registry, normalized_store)
         if not processed:
             await asyncio.sleep(poll_seconds)
 

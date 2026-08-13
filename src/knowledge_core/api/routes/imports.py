@@ -24,6 +24,7 @@ def _response(record: ImportRecord) -> ImportResponse:
     return ImportResponse(
         import_id=record.id,
         job_id=record.job_id,
+        parse_job_id=record.parse_job_id,
         status=record.status,
         document_id=record.document_id,
         document_version_id=record.document_version_id,

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from knowledge_core.models.document import Document, DocumentVersion, StoredFile
 from knowledge_core.models.import_record import ImportRecord
 from knowledge_core.models.job import Job
+from knowledge_core.services.jobs import mark_job_succeeded
 from knowledge_core.storage.content_store import ContentAddressedStore
 
 
@@ -29,7 +30,11 @@ async def process_import_job(
     record = await session.get(ImportRecord, import_id, with_for_update=True)
     if record is None:
         raise ImportJobError("Import record no longer exists")
-    if record.status == "stored":
+    if record.document_version_id is not None and record.status in {
+        "parsing",
+        "awaiting_review",
+    }:
+        await mark_job_succeeded(session, job.id)
         return record
 
     record.status = "hashing"
@@ -83,14 +88,21 @@ async def process_import_job(
     record.document_id = document.id
     record.document_version_id = version.id
 
-    current_job = await session.get(Job, job.id, with_for_update=True)
-    if current_job is None:
-        raise ImportJobError("Job disappeared during processing")
-    current_job.status = "succeeded"
-    current_job.lease_owner = None
-    current_job.lease_expires_at = None
-    current_job.error = None
-    await session.commit()
+    parse_job = Job(
+        job_type="parse_document",
+        status="pending",
+        priority=0,
+        attempt_count=0,
+        max_attempts=3,
+        available_at=datetime.now(UTC),
+        input={"import_id": str(record.id), "document_version_id": str(version.id)},
+    )
+    session.add(parse_job)
+    await session.flush()
+    record.parse_job_id = parse_job.id
+    record.status = "parsing"
+
+    await mark_job_succeeded(session, job.id)
     await session.refresh(record)
     return record
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,4 +56,15 @@ async def mark_job_failed(
     current.lease_owner = None
     current.lease_expires_at = None
     current.error = {"code": error_code, "message": message}
+    await session.commit()
+
+
+async def mark_job_succeeded(session: AsyncSession, job_id: UUID) -> None:
+    current = await session.get(Job, job_id, with_for_update=True)
+    if current is None:
+        return
+    current.status = "succeeded"
+    current.lease_owner = None
+    current.lease_expires_at = None
+    current.error = None
     await session.commit()

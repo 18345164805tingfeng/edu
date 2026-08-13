@@ -4,7 +4,7 @@
 
 它负责管理电子文档的完整生命周期、组织多学科知识空间、提供可引用的混合检索，并保存跨助教共享的学习记录。OpenMAIC、普通聊天助教、桌面宠物和管理界面都是它的客户端。
 
-当前仓库处于设计阶段，设计入口见 [docs/design/README.md](docs/design/README.md)。
+当前仓库已进入 M1 可靠文档库开发阶段，设计入口见 [docs/design/README.md](docs/design/README.md)。
 
 ## 核心原则
 
@@ -31,6 +31,9 @@ M0 工程骨架已经包含：
 - 本地路径导入 API、幂等入队和 PostgreSQL 任务租约
 - SHA-256 内容寻址存储与重复内容复用
 - 逻辑文档及不可变首版本创建
+- 纯文本与 Docling 文档解析器适配
+- Markdown、结构化 JSON、可定位块和校验 manifest 的原子化存储
+- 导入任务完成后自动创建解析任务
 
 ## 本地启动
 
@@ -39,7 +42,7 @@ M0 工程骨架已经包含：
 ```powershell
 Copy-Item .env.example .env
 $env:UV_CACHE_DIR = "$PWD\.uv-cache"
-uv sync
+uv sync --extra documents
 docker compose up -d postgres qdrant
 uv run alembic upgrade head
 uv run uvicorn knowledge_core.main:app --reload --host 127.0.0.1 --port 8100
@@ -69,7 +72,9 @@ Invoke-RestMethod `
   -Body $body
 ```
 
-只有 `KC_IMPORT_ROOTS` 中的文件可以导入。API 只创建任务，文件读取与存储由 Worker 完成。
+只有 `KC_IMPORT_ROOTS` 中的文件可以导入。API 只创建任务，文件读取、内容寻址存储与解析由 Worker 完成。PDF、Office、HTML、EPUB 和图片等格式需要上面的 `documents` 可选依赖；如果只处理 Markdown/纯文本，可使用 `uv sync`。
+
+解析产物位于 `KC_DATA_DIR/normalized/<document-version>/<parser-config-hash>/`，包含 `document.md`、`document.json`、`blocks.jsonl` 和带内容哈希的 `manifest.json`。单文件大小与页数分别受 `KC_MAX_IMPORT_SIZE_BYTES` 和 `KC_MAX_PARSE_PAGES` 限制。
 
 验证：
 

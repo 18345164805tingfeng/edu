@@ -75,7 +75,12 @@ class DocumentVersion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint("version_number > 0", name="positive_version"),
         CheckConstraint("page_count IS NULL OR page_count >= 0", name="nonnegative_pages"),
+        CheckConstraint("block_count IS NULL OR block_count >= 0", name="nonnegative_block_count"),
         CheckConstraint("content_sha256 ~ '^[0-9a-f]{64}$'", name="valid_sha256"),
+        CheckConstraint(
+            "normalized_manifest_sha256 IS NULL OR normalized_manifest_sha256 ~ '^[0-9a-f]{64}$'",
+            name="valid_manifest_sha256",
+        ),
     )
 
     document_id: Mapped[UUID] = mapped_column(
@@ -91,7 +96,11 @@ class DocumentVersion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     parser_version: Mapped[str | None] = mapped_column(String(100))
     parser_config_hash: Mapped[str | None] = mapped_column(String(64))
     normalized_manifest_path: Mapped[str | None] = mapped_column(Text)
+    normalized_manifest_sha256: Mapped[str | None] = mapped_column(String(64))
     page_count: Mapped[int | None] = mapped_column(Integer)
+    block_count: Mapped[int | None] = mapped_column(Integer)
+    parsed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    parse_error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     document: Mapped[Document] = relationship(back_populates="versions", foreign_keys=[document_id])

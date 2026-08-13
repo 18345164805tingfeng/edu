@@ -21,6 +21,7 @@ class CreateImportRequest(BaseModel):
 class ImportResponse(BaseModel):
     import_id: UUID
     job_id: UUID
+    parse_job_id: UUID | None = None
     status: str
     document_id: UUID | None = None
     document_version_id: UUID | None = None
@@ -48,3 +49,20 @@ class DocumentSummary(BaseModel):
 
 class DocumentListResponse(BaseModel):
     items: list[DocumentSummary]
+
+
+class DocumentVersionSummary(BaseModel):
+    id: UUID
+    version_number: int
+    status: str
+    parser_name: str | None
+    parser_version: str | None
+    page_count: int | None
+    block_count: int | None
+    normalized_manifest_path: str | None
+    parsed_at: datetime | None
+    parse_error: dict[str, Any] | None
+
+
+class DocumentDetail(DocumentSummary):
+    current_version: DocumentVersionSummary | None

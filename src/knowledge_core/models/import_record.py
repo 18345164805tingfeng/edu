@@ -33,6 +33,9 @@ class ImportRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     job_id: Mapped[UUID] = mapped_column(
         ForeignKey("jobs.id", ondelete="RESTRICT"), nullable=False, unique=True
     )
+    parse_job_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="SET NULL"), unique=True
+    )
     document_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("documents.id", ondelete="SET NULL")
     )
@@ -41,7 +44,8 @@ class ImportRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
-    job: Mapped[Job] = relationship("Job")
+    job: Mapped[Job] = relationship("Job", foreign_keys=[job_id])
+    parse_job: Mapped[Job | None] = relationship("Job", foreign_keys=[parse_job_id])
     document: Mapped[Document | None] = relationship("Document", foreign_keys=[document_id])
     document_version: Mapped[DocumentVersion | None] = relationship(
         "DocumentVersion", foreign_keys=[document_version_id]

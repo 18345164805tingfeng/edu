@@ -80,8 +80,13 @@ class ContentAddressedStore:
             sha256 = digest.hexdigest()
             destination = self.originals_dir / sha256[:2] / sha256[2:4] / sha256
             destination.mkdir(parents=True, exist_ok=True)
-            final_path = destination / "original"
-            if final_path.exists():
+            existing = sorted(
+                path for path in destination.iterdir() if path.is_file() and path.stem == "original"
+            )
+            final_path = (
+                existing[0] if existing else destination / f"original{resolved.suffix.lower()}"
+            )
+            if existing:
                 temporary.unlink()
                 if self._hash_file(final_path) != sha256:
                     raise RuntimeError("Stored content failed integrity verification")
