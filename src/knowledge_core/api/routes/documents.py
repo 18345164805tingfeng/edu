@@ -13,6 +13,8 @@ from knowledge_core.api.schemas import (
     DocumentDetail,
     DocumentListResponse,
     DocumentSummary,
+    DocumentVersionHistoryItem,
+    DocumentVersionListResponse,
     DocumentVersionSummary,
 )
 from knowledge_core.models.document import Document, DocumentVersion
@@ -88,6 +90,40 @@ async def get_document_route(document_id: UUID, session: SessionDep) -> Document
         current_version_id=document.current_version_id,
         archived_at=document.archived_at,
         current_version=version_response,
+    )
+
+
+@router.get("/{document_id}/versions", response_model=DocumentVersionListResponse)
+async def list_document_versions_route(
+    document_id: UUID,
+    session: SessionDep,
+) -> DocumentVersionListResponse:
+    document = await session.get(Document, document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    versions = await session.scalars(
+        select(DocumentVersion)
+        .where(DocumentVersion.document_id == document.id)
+        .order_by(DocumentVersion.version_number.desc())
+    )
+    return DocumentVersionListResponse(
+        items=[
+            DocumentVersionHistoryItem(
+                id=version.id,
+                version_number=version.version_number,
+                content_sha256=version.content_sha256,
+                source_filename=version.source_filename,
+                source_mime_type=version.source_mime_type,
+                status=version.status,
+                parser_name=version.parser_name,
+                parser_version=version.parser_version,
+                page_count=version.page_count,
+                block_count=version.block_count,
+                created_at=version.created_at,
+                is_current=version.id == document.current_version_id,
+            )
+            for version in versions
+        ]
     )
 
 

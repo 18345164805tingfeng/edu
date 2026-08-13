@@ -92,6 +92,25 @@ class DocumentDetail(DocumentSummary):
     current_version: DocumentVersionSummary | None
 
 
+class DocumentVersionHistoryItem(BaseModel):
+    id: UUID
+    version_number: int
+    content_sha256: str
+    source_filename: str
+    source_mime_type: str
+    status: str
+    parser_name: str | None
+    parser_version: str | None
+    page_count: int | None
+    block_count: int | None
+    created_at: datetime
+    is_current: bool
+
+
+class DocumentVersionListResponse(BaseModel):
+    items: list[DocumentVersionHistoryItem]
+
+
 class ClassificationSuggestionResponse(BaseModel):
     id: UUID
     rank: int

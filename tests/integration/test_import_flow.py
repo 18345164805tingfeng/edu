@@ -48,7 +48,10 @@ async def test_local_file_import_end_to_end(tmp_path: Path) -> None:
         ) -> ClassificationResult:
             assert title == "线性代数测试资料"
             assert "矩阵乘法" in text
-            assert existing_taxonomy == []
+            assert existing_taxonomy in (
+                [],
+                [{"subject": "数学", "courses": ["线性代数"]}],
+            )
             return ClassificationResult(
                 candidates=[
                     ClassificationCandidate(
@@ -65,7 +68,9 @@ async def test_local_file_import_end_to_end(tmp_path: Path) -> None:
     inbox = tmp_path / "inbox"
     inbox.mkdir()
     source = inbox / "linear-algebra.txt"
-    source.write_text("矩阵乘法不满足交换律。", encoding="utf-8")
+    initial_content = "矩阵乘法不满足交换律。"
+    changed_content = "矩阵乘法不满足交换律。新增: 逆矩阵。"
+    source.write_text(initial_content, encoding="utf-8")
     store = ContentAddressedStore(tmp_path / "objects", [inbox], 1024 * 1024)
     normalized_store = NormalizedDocumentStore(tmp_path / "normalized")
     registry = ParserRegistry([PlainTextParser()])
@@ -164,6 +169,103 @@ async def test_local_file_import_end_to_end(tmp_path: Path) -> None:
                 json={"suggestion_id": suggestion_id},
             )
             subjects = await client.get("/api/v1/subjects")
+
+            unchanged_accepted = await client.post(
+                "/api/v1/imports",
+                headers={"Idempotency-Key": "integration-import-unchanged"},
+                json={
+                    "source": {"type": "local_path", "path": str(source)},
+                    "document_hint": {"title": "线性代数测试资料"},
+                },
+            )
+            async with test_sessions() as session:
+                unchanged_job = await claim_next_job(
+                    session, "integration-worker", lease_seconds=30
+                )
+            assert unchanged_job is not None
+            async with test_sessions() as session:
+                unchanged_record = await process_import_job(session, store, unchanged_job)
+
+            source.write_text(changed_content, encoding="utf-8")
+            changed_accepted = await client.post(
+                "/api/v1/imports",
+                headers={"Idempotency-Key": "integration-import-version-2"},
+                json={
+                    "source": {"type": "local_path", "path": str(source)},
+                    "document_hint": {"title": "线性代数测试资料"},
+                },
+            )
+            async with test_sessions() as session:
+                changed_import_job = await claim_next_job(
+                    session, "integration-worker", lease_seconds=30
+                )
+            assert changed_import_job is not None
+            async with test_sessions() as session:
+                changed_record = await process_import_job(session, store, changed_import_job)
+            async with test_sessions() as session:
+                changed_parse_job = await claim_next_job(
+                    session, "integration-worker", lease_seconds=30
+                )
+            assert changed_parse_job is not None
+            async with test_sessions() as session:
+                changed_record = await process_parse_job(
+                    session,
+                    registry,
+                    normalized_store,
+                    changed_parse_job,
+                    max_file_size=1024 * 1024,
+                    max_num_pages=100,
+                )
+            async with test_sessions() as session:
+                changed_classification_job = await claim_next_job(
+                    session, "integration-worker", lease_seconds=30
+                )
+            assert changed_classification_job is not None
+            async with test_sessions() as session:
+                changed_record = await process_classification_job(
+                    session,
+                    FakeLocalClassifier(),
+                    normalized_store,
+                    changed_classification_job,
+                    max_chars=4000,
+                )
+            changed_classification = await client.get(
+                f"/api/v1/documents/{changed_record.document_id}/classification"
+            )
+            changed_confirmed = await client.post(
+                f"/api/v1/documents/{changed_record.document_id}/classification/confirm",
+                json={"suggestion_id": changed_classification.json()["suggestions"][0]["id"]},
+            )
+            versions = await client.get(f"/api/v1/documents/{changed_record.document_id}/versions")
+
+            source.write_text(initial_content, encoding="utf-8")
+            await client.post(
+                "/api/v1/imports",
+                headers={"Idempotency-Key": "integration-import-revert-v1"},
+                json={"source": {"type": "local_path", "path": str(source)}},
+            )
+            async with test_sessions() as session:
+                revert_job = await claim_next_job(session, "integration-worker", lease_seconds=30)
+            assert revert_job is not None
+            async with test_sessions() as session:
+                reverted_record = await process_import_job(session, store, revert_job)
+
+            source.write_text(changed_content, encoding="utf-8")
+            await client.post(
+                "/api/v1/imports",
+                headers={"Idempotency-Key": "integration-import-restore-v2"},
+                json={"source": {"type": "local_path", "path": str(source)}},
+            )
+            async with test_sessions() as session:
+                restore_job = await claim_next_job(session, "integration-worker", lease_seconds=30)
+            assert restore_job is not None
+            async with test_sessions() as session:
+                restored_version_record = await process_import_job(session, store, restore_job)
+            versions_after_restore = await client.get(
+                f"/api/v1/documents/{changed_record.document_id}/versions"
+            )
+            record = changed_record
+            parse_job = changed_parse_job
 
             async with test_sessions() as session:
                 failed_job = Job(
@@ -290,6 +392,21 @@ async def test_local_file_import_end_to_end(tmp_path: Path) -> None:
         assert repeated_confirmation.status_code == 200
         assert subjects.json()["items"][0]["name"] == "数学"
         assert subjects.json()["items"][0]["courses"][0]["name"] == "线性代数"
+        assert unchanged_accepted.status_code == 202
+        assert unchanged_record.status == "unchanged"
+        assert unchanged_record.document_id == record.document_id
+        assert changed_accepted.status_code == 202
+        assert changed_record.document_id == unchanged_record.document_id
+        assert changed_record.document_version_id != unchanged_record.document_version_id
+        assert [item["version_number"] for item in versions.json()["items"]] == [2, 1]
+        assert versions.json()["items"][0]["is_current"] is True
+        assert changed_confirmed.json()["status"] == "classified"
+        assert len(changed_confirmed.json()["assignments"]) == 1
+        assert reverted_record.status == "reused_version"
+        assert reverted_record.document_version_id == unchanged_record.document_version_id
+        assert restored_version_record.status == "reused_version"
+        assert restored_version_record.document_version_id == changed_record.document_version_id
+        assert versions_after_restore.json()["items"][0]["is_current"] is True
         assert any(item["id"] == str(failed_job_id) for item in dead_letters.json()["items"])
         assert attempts.json()["items"][0]["status"] == "failed"
         assert attempts.json()["items"][0]["error"]["code"] == "IntegrationFailure"

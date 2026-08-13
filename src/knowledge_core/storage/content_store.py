@@ -23,6 +23,7 @@ class StoredContent:
     mime_type: str
     storage_path: Path
     original_filename: str
+    source_mtime_ns: int
 
 
 class ContentAddressedStore:
@@ -100,6 +101,7 @@ class ContentAddressedStore:
                 mime_type=mime_type,
                 storage_path=final_path,
                 original_filename=resolved.name,
+                source_mtime_ns=after.st_mtime_ns,
             )
         except Exception:
             if temporary.exists():

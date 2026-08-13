@@ -132,6 +132,24 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ClassificationReview"
+  /documents/{document_id}/versions:
+    get:
+      operationId: listDocumentVersions
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "200":
+          description: Immutable document version history, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DocumentVersionHistoryItem"
   /documents/{document_id}/classification/confirm:
     post:
       operationId: confirmDocumentClassification
@@ -357,6 +375,22 @@ components:
               role: {type: string}
               confirmed_by: {const: local_owner}
               confirmed_at: {type: string, format: date-time}
+    DocumentVersionHistoryItem:
+      type: object
+      required: [id, version_number, content_sha256, source_filename, source_mime_type, status, created_at, is_current]
+      properties:
+        id: {type: string, format: uuid}
+        version_number: {type: integer, minimum: 1}
+        content_sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+        source_filename: {type: string}
+        source_mime_type: {type: string}
+        status: {type: string}
+        parser_name: {type: [string, "null"]}
+        parser_version: {type: [string, "null"]}
+        page_count: {type: [integer, "null"], minimum: 0}
+        block_count: {type: [integer, "null"], minimum: 0}
+        created_at: {type: string, format: date-time}
+        is_current: {type: boolean}
     RetrieveRequest:
       type: object
       required: [query, scope]

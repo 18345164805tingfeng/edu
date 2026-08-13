@@ -36,6 +36,27 @@ class StoredFile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class DocumentSource(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "document_sources"
+    __table_args__ = (
+        CheckConstraint("source_type = 'local_path'", name="valid_source_type"),
+        CheckConstraint("length(canonical_path) > 0", name="nonempty_canonical_path"),
+        CheckConstraint("last_content_sha256 ~ '^[0-9a-f]{64}$'", name="valid_sha256"),
+        CheckConstraint("last_size_bytes >= 0", name="nonnegative_size"),
+        CheckConstraint("last_modified_ns >= 0", name="nonnegative_modified_ns"),
+    )
+
+    source_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    canonical_path: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    document_id: Mapped[UUID] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    last_content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    last_size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    last_modified_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "documents"
 
@@ -91,6 +112,8 @@ class DocumentVersion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     source_file_id: Mapped[UUID] = mapped_column(
         ForeignKey("stored_files.id", ondelete="RESTRICT"), nullable=False
     )
+    source_filename: Mapped[str] = mapped_column(Text, nullable=False)
+    source_mime_type: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="discovered")
     parser_name: Mapped[str | None] = mapped_column(String(100))
     parser_version: Mapped[str | None] = mapped_column(String(100))

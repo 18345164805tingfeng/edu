@@ -181,18 +181,40 @@ async def confirm_classification(
         if suggestion.course_name
         else None
     )
-    assignment = DocumentAssignment(
-        document_id=document.id,
-        document_version_id=version.id,
-        subject_id=subject.id,
-        course_id=course.id if course else None,
-        role=suggestion.role,
-        confidence=suggestion.confidence,
-        source_suggestion_id=suggestion.id,
-        confirmed_by=LOCAL_OWNER,
-        confirmed_at=datetime.now(UTC),
+    course_condition = (
+        DocumentAssignment.course_id == course.id
+        if course is not None
+        else DocumentAssignment.course_id.is_(None)
     )
-    session.add(assignment)
+    assignment = await session.scalar(
+        select(DocumentAssignment)
+        .where(
+            DocumentAssignment.document_id == document.id,
+            DocumentAssignment.subject_id == subject.id,
+            course_condition,
+            DocumentAssignment.role == suggestion.role,
+        )
+        .with_for_update()
+    )
+    if assignment is None:
+        assignment = DocumentAssignment(
+            document_id=document.id,
+            document_version_id=version.id,
+            subject_id=subject.id,
+            course_id=course.id if course else None,
+            role=suggestion.role,
+            confidence=suggestion.confidence,
+            source_suggestion_id=suggestion.id,
+            confirmed_by=LOCAL_OWNER,
+            confirmed_at=datetime.now(UTC),
+        )
+        session.add(assignment)
+    else:
+        assignment.document_version_id = version.id
+        assignment.confidence = suggestion.confidence
+        assignment.source_suggestion_id = suggestion.id
+        assignment.confirmed_by = LOCAL_OWNER
+        assignment.confirmed_at = datetime.now(UTC)
     suggestion.status = "accepted"
     other_suggestions = await session.scalars(
         select(DocumentClassificationSuggestion).where(

@@ -53,7 +53,7 @@ async def process_parse_job(
     source_file = await session.get(StoredFile, version.source_file_id)
     if source_file is None:
         raise ParseJobError("Source file record no longer exists")
-    parser = registry.select(source_file.original_filename)
+    parser = registry.select(version.source_filename)
     parsed = await asyncio.to_thread(
         parser.parse,
         Path(source_file.storage_path),

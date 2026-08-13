@@ -96,6 +96,7 @@ POST /api/v1/retrieve
 
 - `GET /documents/{document_id}/classification`：读取当前版本的本地模型候选与已确认归属。
 - `POST /documents/{document_id}/classification/confirm`：确认一个候选并创建或复用学科、课程。
+- `GET /documents/{document_id}/versions`：按版本号倒序读取不可变内容版本和当前版本标记。
 - `GET /subjects`：读取当前学科和课程树。
 
 确认请求只包含 `suggestion_id`。第一版确认者固定为 `local_owner`，不接受客户端伪造学习者身份。模型建议永远不会自行发布文档。
