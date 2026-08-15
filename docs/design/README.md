@@ -15,6 +15,7 @@
 | [learning.md](learning.md) | 学习事件、掌握度、测验和复习模型 |
 | [operations.md](operations.md) | 本地部署、备份、隐私、安全和可观测性 |
 | [roadmap.md](roadmap.md) | 里程碑、任务顺序和验收标准 |
+| [../development-backlog.md](../development-backlog.md) | Gemini 开发、Codex Review 的剩余任务清单 |
 | [decisions-needed.md](decisions-needed.md) | 实施前仍需冻结的产品选择 |
 | [openapi.yaml](openapi.yaml) | 第一批接口的可执行 OpenAPI 草案 |
 

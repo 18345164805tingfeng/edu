@@ -46,3 +46,5 @@
 - M2 结构感知分块
 - Dense/Sparse 本地嵌入和 Qdrant 索引
 - 索引可检索性自检通过后发布
+
+M2–M4 的可执行任务、验收标准及 Gemini/Codex 协作规则见 [development-backlog.md](development-backlog.md)。
