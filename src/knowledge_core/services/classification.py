@@ -23,9 +23,8 @@ from knowledge_core.models.taxonomy import (
     Subject,
 )
 from knowledge_core.services.jobs import mark_job_failed, mark_job_succeeded
+from knowledge_core.services.lifecycle import LOCAL_OWNER, transition_version
 from knowledge_core.storage.normalized_store import NormalizedDocumentStore
-
-LOCAL_OWNER = "local_owner"
 
 
 class ClassificationJobError(RuntimeError):
@@ -54,7 +53,12 @@ async def process_classification_job(
             DocumentClassificationSuggestion.document_version_id == version_id
         )
     )
-    if existing is not None and version.status in {"awaiting_review", "classified"}:
+    if existing is not None and version.status in {
+        "awaiting_review",
+        "ready_for_indexing",
+        "indexing",
+        "published",
+    }:
         record.status = version.status
         await mark_job_succeeded(session, job)
         return record
@@ -65,7 +69,7 @@ async def process_classification_job(
     if document is None:
         raise ClassificationJobError("Document no longer exists")
     record.status = "classifying"
-    version.status = "classifying"
+    transition_version(session, version, "classifying", "version_classifying")
     version.classification_error = None
     record.error = None
     await session.commit()
@@ -117,7 +121,13 @@ async def process_classification_job(
             )
     document.language_codes = list(dict.fromkeys(result.language_codes))
     record.status = "awaiting_review"
-    version.status = "awaiting_review"
+    transition_version(
+        session,
+        version,
+        "awaiting_review",
+        "classification_awaiting_review",
+        details={"classifier_name": classifier.name, "model_name": classifier.model_name},
+    )
     version.classification_error = None
     record.error = None
     await mark_job_succeeded(session, job)
@@ -140,11 +150,22 @@ async def mark_classification_failed(
         return
     record = await session.get(ImportRecord, import_id, with_for_update=True)
     version = await session.get(DocumentVersion, version_id, with_for_update=True)
-    if record is not None and record.status != "classified":
+    if record is not None and record.status not in {
+        "ready_for_indexing",
+        "indexing",
+        "published",
+    }:
         record.status = "failed_classification"
         record.error = error
-    if version is not None and version.status != "classified":
-        version.status = "failed_classification"
+    if version is not None and version.status == "classifying":
+        transition_version(
+            session,
+            version,
+            "failed_classification",
+            "classification_failed",
+            reason=message,
+            details={"error_code": error_code},
+        )
         version.classification_error = error
     await mark_job_failed(session, job, error_code, message)
 
@@ -171,6 +192,15 @@ async def confirm_classification(
         )
         if assignment is None:
             raise ClassificationConfirmationError("Accepted suggestion has no assignment")
+        if version.status == "classified":
+            transition_version(
+                session,
+                version,
+                "ready_for_indexing",
+                "classification_confirmed",
+                actor=LOCAL_OWNER,
+            )
+            await session.commit()
         return assignment
     if suggestion.status != "pending":
         raise ClassificationConfirmationError("Suggestion is no longer pending")
@@ -225,13 +255,20 @@ async def confirm_classification(
     )
     for other in other_suggestions:
         other.status = "rejected"
-    version.status = "classified"
+    transition_version(
+        session,
+        version,
+        "ready_for_indexing",
+        "classification_confirmed",
+        actor=LOCAL_OWNER,
+        details={"suggestion_id": str(suggestion.id)},
+    )
     version.classification_error = None
     record = await session.scalar(
         select(ImportRecord).where(ImportRecord.document_version_id == version.id).with_for_update()
     )
     if record is not None:
-        record.status = "classified"
+        record.status = "ready_for_indexing"
         record.error = None
     await session.commit()
     await session.refresh(assignment)

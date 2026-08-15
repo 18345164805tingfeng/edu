@@ -97,9 +97,13 @@ POST /api/v1/retrieve
 - `GET /documents/{document_id}/classification`：读取当前版本的本地模型候选与已确认归属。
 - `POST /documents/{document_id}/classification/confirm`：确认一个候选并创建或复用学科、课程。
 - `GET /documents/{document_id}/versions`：按版本号倒序读取不可变内容版本和当前版本标记。
+- `GET /documents/{document_id}/lifecycle`：读取当前状态和追加式生命周期审计事件。
+- `POST /documents/{document_id}/archive`：归档逻辑文档；重复调用幂等。
+- `POST /documents/{document_id}/restore`：恢复逻辑文档；重复调用幂等。
+- `GET /documents?include_archived=true`：管理视图显式包含归档文档。
 - `GET /subjects`：读取当前学科和课程树。
 
-确认请求只包含 `suggestion_id`。第一版确认者固定为 `local_owner`，不接受客户端伪造学习者身份。模型建议永远不会自行发布文档。
+确认请求只包含 `suggestion_id`。第一版确认者固定为 `local_owner`，不接受客户端伪造学习者身份。确认后状态是 `ready_for_indexing`；模型建议和人工确认都不会绕过索引自检自行发布文档。
 
 ## 6. Context Package
 

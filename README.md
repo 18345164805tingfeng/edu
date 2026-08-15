@@ -4,7 +4,7 @@
 
 它负责管理电子文档的完整生命周期、组织多学科知识空间、提供可引用的混合检索，并保存跨助教共享的学习记录。OpenMAIC、普通聊天助教、桌面宠物和管理界面都是它的客户端。
 
-当前仓库已进入 M1 可靠文档库开发阶段，设计入口见 [docs/design/README.md](docs/design/README.md)。
+当前仓库已完成 M1 可靠文档库，下一阶段进入 M2 多学科检索，设计入口见 [docs/design/README.md](docs/design/README.md)。
 
 ## 核心原则
 
@@ -37,6 +37,8 @@ M0 工程骨架已经包含：
 - 持久化任务尝试历史、租约过期保护和 dead-letter 人工重试 API
 - 本地 Ollama 学科分类建议与 `local_owner` 人工确认
 - 同一本地路径的未变检测、历史内容复用和不可变版本递增
+- 文档版本状态机、生命周期审计及归档/恢复
+- 分类确认后的 `ready_for_indexing` 交接，禁止未索引版本提前发布
 
 ## 本地启动
 
@@ -102,6 +104,16 @@ GET  /api/v1/subjects
 第一版只有一个本地学习者/操作者，确认记录固定使用 `local_owner`。
 
 同一路径再次导入时，内容未变会返回 `unchanged` 且不重复解析；内容变化会在原逻辑文档下创建新版本。版本历史可通过 `GET /api/v1/documents/{document_id}/versions` 查询。
+
+人工确认分类后，版本进入 `ready_for_indexing`，不会直接标为 `published`。只有 M2 的索引任务完成并通过可检索性自检后才能发布。生命周期与归档接口：
+
+```text
+GET  /api/v1/documents/{document_id}/lifecycle
+POST /api/v1/documents/{document_id}/archive
+POST /api/v1/documents/{document_id}/restore
+```
+
+文档列表默认排除归档项；需要管理归档内容时使用 `GET /api/v1/documents?include_archived=true`。
 
 验证：
 

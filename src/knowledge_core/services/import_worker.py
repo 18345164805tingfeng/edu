@@ -17,6 +17,7 @@ from knowledge_core.models.document import (
 from knowledge_core.models.import_record import ImportRecord
 from knowledge_core.models.job import Job
 from knowledge_core.services.jobs import mark_job_failed, mark_job_succeeded
+from knowledge_core.services.lifecycle import record_current_version_selected, record_version_stored
 from knowledge_core.storage.content_store import ContentAddressedStore, StoredContent
 
 
@@ -91,7 +92,9 @@ async def process_import_job(
             record.document_id = document.id
             record.document_version_id = matched_version.id
         elif matched_version is not None:
+            previous_version_id = document.current_version_id
             document.current_version_id = matched_version.id
+            record_current_version_selected(session, document, previous_version_id, matched_version)
             record.status = "reused_version"
             record.document_id = document.id
             record.document_version_id = matched_version.id
@@ -150,6 +153,11 @@ async def _create_document(
     )
     session.add(version)
     await session.flush()
+    record_version_stored(
+        session,
+        version,
+        details={"source_filename": content.original_filename, "version_number": 1},
+    )
     document.current_version_id = version.id
     return document, version
 
@@ -176,6 +184,14 @@ async def _create_next_version(
     )
     session.add(version)
     await session.flush()
+    record_version_stored(
+        session,
+        version,
+        details={
+            "source_filename": content.original_filename,
+            "version_number": version.version_number,
+        },
+    )
     document.current_version_id = version.id
     return version
 

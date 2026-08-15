@@ -150,6 +150,44 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/DocumentVersionHistoryItem"
+  /documents/{document_id}/lifecycle:
+    get:
+      operationId: getDocumentLifecycle
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "200":
+          description: Current document state and append-only lifecycle audit events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentLifecycle"
+  /documents/{document_id}/archive:
+    post:
+      operationId: archiveDocument
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LifecycleAction"
+      responses:
+        "200":
+          description: Document archived, or already archived.
+  /documents/{document_id}/restore:
+    post:
+      operationId: restoreDocument
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LifecycleAction"
+      responses:
+        "200":
+          description: Document restored, or already active.
   /documents/{document_id}/classification/confirm:
     post:
       operationId: confirmDocumentClassification
@@ -391,6 +429,33 @@ components:
         block_count: {type: [integer, "null"], minimum: 0}
         created_at: {type: string, format: date-time}
         is_current: {type: boolean}
+    LifecycleAction:
+      type: object
+      properties:
+        reason: {type: [string, "null"], maxLength: 1000}
+    DocumentLifecycle:
+      type: object
+      required: [document_id, document_state, current_version_id, current_version_state, events]
+      properties:
+        document_id: {type: string, format: uuid}
+        document_state: {enum: [active, archived]}
+        current_version_id: {type: [string, "null"], format: uuid}
+        current_version_state: {type: [string, "null"]}
+        events:
+          type: array
+          items:
+            type: object
+            required: [id, event_type, to_state, actor, details, occurred_at]
+            properties:
+              id: {type: string, format: uuid}
+              document_version_id: {type: [string, "null"], format: uuid}
+              event_type: {type: string}
+              from_state: {type: [string, "null"]}
+              to_state: {type: string}
+              actor: {type: string}
+              reason: {type: [string, "null"]}
+              details: {type: object, additionalProperties: true}
+              occurred_at: {type: string, format: date-time}
     RetrieveRequest:
       type: object
       required: [query, scope]

@@ -111,6 +111,30 @@ class DocumentVersionListResponse(BaseModel):
     items: list[DocumentVersionHistoryItem]
 
 
+class DocumentLifecycleActionRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+class DocumentLifecycleEventResponse(BaseModel):
+    id: UUID
+    document_version_id: UUID | None
+    event_type: str
+    from_state: str | None
+    to_state: str
+    actor: str
+    reason: str | None
+    details: dict[str, Any]
+    occurred_at: datetime
+
+
+class DocumentLifecycleResponse(BaseModel):
+    document_id: UUID
+    document_state: Literal["active", "archived"]
+    current_version_id: UUID | None
+    current_version_state: str | None
+    events: list[DocumentLifecycleEventResponse]
+
+
 class ClassificationSuggestionResponse(BaseModel):
     id: UUID
     rank: int

@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from knowledge_core.api.dependencies import SessionDep
 from knowledge_core.api.schemas import (
@@ -11,6 +12,9 @@ from knowledge_core.api.schemas import (
     ConfirmClassificationRequest,
     DocumentAssignmentResponse,
     DocumentDetail,
+    DocumentLifecycleActionRequest,
+    DocumentLifecycleEventResponse,
+    DocumentLifecycleResponse,
     DocumentListResponse,
     DocumentSummary,
     DocumentVersionHistoryItem,
@@ -18,6 +22,7 @@ from knowledge_core.api.schemas import (
     DocumentVersionSummary,
 )
 from knowledge_core.models.document import Document, DocumentVersion
+from knowledge_core.models.lifecycle import DocumentLifecycleEvent
 from knowledge_core.models.taxonomy import (
     Course,
     DocumentAssignment,
@@ -28,6 +33,7 @@ from knowledge_core.services.classification import (
     ClassificationConfirmationError,
     confirm_classification,
 )
+from knowledge_core.services.lifecycle import set_document_archived
 
 router = APIRouter(prefix="/documents")
 
@@ -36,10 +42,12 @@ router = APIRouter(prefix="/documents")
 async def list_documents_route(
     session: SessionDep,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    include_archived: bool = False,
 ) -> DocumentListResponse:
-    result = await session.scalars(
-        select(Document).order_by(Document.created_at.desc()).limit(limit)
-    )
+    query = select(Document).order_by(Document.created_at.desc()).limit(limit)
+    if not include_archived:
+        query = query.where(Document.archived_at.is_(None))
+    result = await session.scalars(query)
     return DocumentListResponse(
         items=[
             DocumentSummary(
@@ -60,6 +68,80 @@ async def get_document_route(document_id: UUID, session: SessionDep) -> Document
     document = await session.get(Document, document_id)
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found")
+    return await _document_detail(session, document)
+
+
+@router.post("/{document_id}/archive", response_model=DocumentDetail)
+async def archive_document_route(
+    document_id: UUID,
+    body: DocumentLifecycleActionRequest,
+    session: SessionDep,
+) -> DocumentDetail:
+    document = await session.get(Document, document_id, with_for_update=True)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    set_document_archived(session, document, True, reason=body.reason)
+    await session.commit()
+    await session.refresh(document)
+    return await _document_detail(session, document)
+
+
+@router.post("/{document_id}/restore", response_model=DocumentDetail)
+async def restore_document_route(
+    document_id: UUID,
+    body: DocumentLifecycleActionRequest,
+    session: SessionDep,
+) -> DocumentDetail:
+    document = await session.get(Document, document_id, with_for_update=True)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    set_document_archived(session, document, False, reason=body.reason)
+    await session.commit()
+    await session.refresh(document)
+    return await _document_detail(session, document)
+
+
+@router.get("/{document_id}/lifecycle", response_model=DocumentLifecycleResponse)
+async def get_document_lifecycle_route(
+    document_id: UUID,
+    session: SessionDep,
+) -> DocumentLifecycleResponse:
+    document = await session.get(Document, document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    version = (
+        await session.get(DocumentVersion, document.current_version_id)
+        if document.current_version_id
+        else None
+    )
+    events = await session.scalars(
+        select(DocumentLifecycleEvent)
+        .where(DocumentLifecycleEvent.document_id == document.id)
+        .order_by(DocumentLifecycleEvent.occurred_at.asc(), DocumentLifecycleEvent.id.asc())
+    )
+    return DocumentLifecycleResponse(
+        document_id=document.id,
+        document_state="archived" if document.archived_at else "active",
+        current_version_id=document.current_version_id,
+        current_version_state=version.status if version else None,
+        events=[
+            DocumentLifecycleEventResponse(
+                id=event.id,
+                document_version_id=event.document_version_id,
+                event_type=event.event_type,
+                from_state=event.from_state,
+                to_state=event.to_state,
+                actor=event.actor,
+                reason=event.reason,
+                details=event.details,
+                occurred_at=event.occurred_at,
+            )
+            for event in events
+        ],
+    )
+
+
+async def _document_detail(session: AsyncSession, document: Document) -> DocumentDetail:
     version = (
         await session.get(DocumentVersion, document.current_version_id)
         if document.current_version_id

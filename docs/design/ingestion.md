@@ -19,15 +19,16 @@ stateDiagram-v2
     hashing --> duplicate
     hashing --> stored
     stored --> parsing
-    parsing --> parsed
     parsing --> failed_parse
-    parsed --> classifying
+    parsing --> classifying
     classifying --> awaiting_review
-    awaiting_review --> chunking: confirm classification
-    chunking --> indexing
+    classifying --> failed_classification
+    awaiting_review --> ready_for_indexing: confirm classification
+    ready_for_indexing --> indexing
     indexing --> published
     indexing --> failed_index
     failed_parse --> parsing: retry
+    failed_classification --> classifying: retry
     failed_index --> indexing: retry
     published --> archived
 ```
@@ -42,10 +43,12 @@ stateDiagram-v2
 4. 创建逻辑文档或新文档版本。
 5. 选择解析器并记录解析配置哈希。
 6. 输出不可变 `document.json`、`document.md`、`chunks-source.jsonl` 和资产清单。
-7. 生成分类建议，等待用户确认。
+7. 生成分类建议，等待用户确认；确认后进入 `ready_for_indexing`。
 8. 按结构分块并写入 PostgreSQL。
 9. 生成 Dense/Sparse 表示并通过 Outbox 写入 Qdrant。
 10. 执行可检索性自检，通过后发布。
+
+人工确认只代表知识归属已确定，不代表索引可用。`ready_for_indexing` 是 M1 向 M2 的明确交接点；禁止从 `awaiting_review` 或 `ready_for_indexing` 直接跳到 `published`。每次状态迁移都写入追加式生命周期事件。
 
 ## 4. 解析器策略
 
@@ -81,6 +84,7 @@ ParsedDocument
 - 相同路径恢复为历史哈希：复用对应不可变版本并返回 `reused_version`。
 - 不同路径、相同哈希：复用 `stored_files`，由用户决定逻辑归属。
 - 新版本发布后，旧版本保留但退出默认检索。
+- 归档是逻辑文档可见性状态，不覆盖版本处理状态；归档文档默认不参与列表与检索，恢复后可继续使用已有产物。
 - 历史回答和学习记录仍引用旧版本，确保出处可回放。
 - 重解析同一原件不会创建内容版本，而创建新的 `processing_revision`；选定结果后再切换当前解析产物。
 

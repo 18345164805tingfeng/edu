@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from knowledge_core.models.document import DocumentVersion
 from knowledge_core.models.import_record import ImportRecord
 from knowledge_core.models.job import Job, JobAttempt
+from knowledge_core.services.lifecycle import transition_version
 
 
 class JobNotRetryableError(ValueError):
@@ -197,7 +198,13 @@ async def _restore_domain_state(session: AsyncSession, job: Job) -> None:
                 return
             version = await session.get(DocumentVersion, version_id, with_for_update=True)
             if version is not None:
-                version.status = "classifying"
+                transition_version(
+                    session,
+                    version,
+                    "classifying",
+                    "classification_retry_started",
+                    actor="local_owner",
+                )
                 version.classification_error = None
         return
     if job.job_type != "parse_document":
@@ -213,7 +220,13 @@ async def _restore_domain_state(session: AsyncSession, job: Job) -> None:
         return
     version = await session.get(DocumentVersion, version_id, with_for_update=True)
     if version is not None:
-        version.status = "parsing"
+        transition_version(
+            session,
+            version,
+            "parsing",
+            "version_parse_retry_started",
+            actor="local_owner",
+        )
         version.parse_error = None
 
 
@@ -279,8 +292,18 @@ async def _mark_domain_failed(session: AsyncSession, job: Job, error: dict[str, 
         return
     version = await session.get(DocumentVersion, version_id, with_for_update=True)
     if version is not None:
-        version.status = (
+        failed_state = (
             "failed_classification" if job.job_type == "classify_document" else "failed_parse"
+        )
+        transition_version(
+            session,
+            version,
+            failed_state,
+            "classification_failed"
+            if job.job_type == "classify_document"
+            else "version_parse_failed",
+            reason=error["message"],
+            details={"error_code": error["code"], "dead_letter": True},
         )
         if job.job_type == "classify_document":
             version.classification_error = error

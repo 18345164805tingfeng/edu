@@ -264,6 +264,28 @@ async def test_local_file_import_end_to_end(tmp_path: Path) -> None:
             versions_after_restore = await client.get(
                 f"/api/v1/documents/{changed_record.document_id}/versions"
             )
+            archived = await client.post(
+                f"/api/v1/documents/{changed_record.document_id}/archive",
+                json={"reason": "integration lifecycle check"},
+            )
+            repeated_archive = await client.post(
+                f"/api/v1/documents/{changed_record.document_id}/archive", json={}
+            )
+            hidden_documents = await client.get("/api/v1/documents")
+            documents_with_archived = await client.get(
+                "/api/v1/documents", params={"include_archived": True}
+            )
+            restored = await client.post(
+                f"/api/v1/documents/{changed_record.document_id}/restore",
+                json={"reason": "integration lifecycle check complete"},
+            )
+            repeated_restore = await client.post(
+                f"/api/v1/documents/{changed_record.document_id}/restore", json={}
+            )
+            visible_documents = await client.get("/api/v1/documents")
+            lifecycle = await client.get(
+                f"/api/v1/documents/{changed_record.document_id}/lifecycle"
+            )
             record = changed_record
             parse_job = changed_parse_job
 
@@ -387,7 +409,7 @@ async def test_local_file_import_end_to_end(tmp_path: Path) -> None:
         assert list((tmp_path / "objects").rglob("original*"))
         assert list((tmp_path / "normalized").rglob("manifest.json"))
         assert classification.json()["suggestions"][0]["model_name"] == "test-local-model"
-        assert confirmed.json()["status"] == "classified"
+        assert confirmed.json()["status"] == "ready_for_indexing"
         assert confirmed.json()["assignments"][0]["confirmed_by"] == "local_owner"
         assert repeated_confirmation.status_code == 200
         assert subjects.json()["items"][0]["name"] == "数学"
@@ -400,13 +422,40 @@ async def test_local_file_import_end_to_end(tmp_path: Path) -> None:
         assert changed_record.document_version_id != unchanged_record.document_version_id
         assert [item["version_number"] for item in versions.json()["items"]] == [2, 1]
         assert versions.json()["items"][0]["is_current"] is True
-        assert changed_confirmed.json()["status"] == "classified"
+        assert changed_confirmed.json()["status"] == "ready_for_indexing"
         assert len(changed_confirmed.json()["assignments"]) == 1
         assert reverted_record.status == "reused_version"
         assert reverted_record.document_version_id == unchanged_record.document_version_id
         assert restored_version_record.status == "reused_version"
         assert restored_version_record.document_version_id == changed_record.document_version_id
         assert versions_after_restore.json()["items"][0]["is_current"] is True
+        assert archived.json()["archived_at"] is not None
+        assert repeated_archive.status_code == 200
+        assert not any(
+            item["id"] == str(changed_record.document_id)
+            for item in hidden_documents.json()["items"]
+        )
+        assert any(
+            item["id"] == str(changed_record.document_id)
+            for item in documents_with_archived.json()["items"]
+        )
+        assert restored.json()["archived_at"] is None
+        assert repeated_restore.status_code == 200
+        assert any(
+            item["id"] == str(changed_record.document_id)
+            for item in visible_documents.json()["items"]
+        )
+        assert lifecycle.json()["document_state"] == "active"
+        assert lifecycle.json()["current_version_state"] == "ready_for_indexing"
+        lifecycle_event_types = [item["event_type"] for item in lifecycle.json()["events"]]
+        assert lifecycle_event_types.count("document_archived") == 1
+        assert lifecycle_event_types.count("document_restored") == 1
+        assert "version_stored" in lifecycle_event_types
+        assert "version_parsing_started" in lifecycle_event_types
+        assert "version_classifying" in lifecycle_event_types
+        assert "classification_awaiting_review" in lifecycle_event_types
+        assert "classification_confirmed" in lifecycle_event_types
+        assert lifecycle_event_types.count("current_version_selected") == 2
         assert any(item["id"] == str(failed_job_id) for item in dead_letters.json()["items"])
         assert attempts.json()["items"][0]["status"] == "failed"
         assert attempts.json()["items"][0]["error"]["code"] == "IntegrationFailure"

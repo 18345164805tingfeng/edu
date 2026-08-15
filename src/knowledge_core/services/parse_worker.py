@@ -12,6 +12,7 @@ from knowledge_core.models.import_record import ImportRecord
 from knowledge_core.models.job import Job
 from knowledge_core.parsing.registry import ParserRegistry
 from knowledge_core.services.jobs import mark_job_failed, mark_job_succeeded
+from knowledge_core.services.lifecycle import transition_version
 from knowledge_core.storage.normalized_store import NormalizedDocumentStore
 
 
@@ -37,14 +38,16 @@ async def process_parse_job(
         "parsed",
         "classifying",
         "awaiting_review",
-        "classified",
+        "ready_for_indexing",
+        "indexing",
+        "published",
     }:
-        if record.classification_job_id is None:
+        if version.status == "parsed" and record.classification_job_id is None:
             await _enqueue_classification(session, record, version)
         await mark_job_succeeded(session, job)
         return record
 
-    version.status = "parsing"
+    transition_version(session, version, "parsing", "version_parsing_started")
     version.parse_error = None
     record.status = "parsing"
     record.error = None
@@ -73,7 +76,6 @@ async def process_parse_job(
     version = await session.get(DocumentVersion, version_id, with_for_update=True)
     if record is None or version is None:
         raise ParseJobError("Import record or document version disappeared during parsing")
-    version.status = "parsed"
     version.parser_name = parser.name
     version.parser_version = parser.version
     version.parser_config_hash = artifact.parser_config_hash
@@ -104,11 +106,23 @@ async def mark_parse_failed(
     record = await session.get(ImportRecord, import_id, with_for_update=True)
     version = await session.get(DocumentVersion, version_id, with_for_update=True)
     error = {"code": error_code, "message": message}
-    if record is not None and record.status != "awaiting_review":
+    if record is not None and record.status not in {
+        "awaiting_review",
+        "ready_for_indexing",
+        "indexing",
+        "published",
+    }:
         record.status = "failed_parse"
         record.error = error
-    if version is not None and version.status != "parsed":
-        version.status = "failed_parse"
+    if version is not None and version.status == "parsing":
+        transition_version(
+            session,
+            version,
+            "failed_parse",
+            "version_parse_failed",
+            reason=message,
+            details={"error_code": error_code},
+        )
         version.parse_error = error
     await mark_job_failed(session, job, error_code, message)
 
@@ -144,4 +158,4 @@ async def _enqueue_classification(
     await session.flush()
     record.classification_job_id = classification_job.id
     record.status = "classifying"
-    version.status = "classifying"
+    transition_version(session, version, "classifying", "version_classifying")
